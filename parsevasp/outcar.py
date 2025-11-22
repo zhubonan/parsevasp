@@ -57,6 +57,11 @@ class Outcar(BaseParser):
                 },
                 'full_cell': {},
             },
+            'electric_field_gradients': {
+                'raw': None,
+                'diagonalized': None,
+                'eigenvectors': None,
+            },
             'run_stats': {},
             'run_status': {
                 'nelm': None,
@@ -204,6 +209,9 @@ class Outcar(BaseParser):
                 # Only take the last value
                 self._data['magnetization']['full_cell'] = [float(_val) for _val in line.strip().split()[5:]]
 
+        # Parse electric field gradients (EFG) if present
+        self._parse_electric_field_gradients(outcar)
+
         # Check if SCF iterations are contained in the file
         if iter_counter is None:
             self._logger.error(self.ERROR_MESSAGES[self.ERROR_NO_ITERATIONS])
@@ -260,6 +268,76 @@ class Outcar(BaseParser):
             run_status['contains_nelm_breach'] = True
 
         self._data['run_stats'] = self._parse_timings_memory(outcar[-50:])
+
+    def _parse_electric_field_gradients(self, outcar):
+        """Parse electric field gradients (EFG) from OUTCAR.
+
+        Parameters
+        ----------
+        outcar : list
+            A list of strings containing each line in the OUTCAR file.
+        """
+        # Initialize variables
+        efg_start = efg_end = efg_diag_start = efg_diag_end = None
+        efg_eigenvectors_start = efg_eigenvectors_end = None
+
+        # Find section boundaries
+        for nr, line in enumerate(outcar):
+            if 'Electric field gradients (V/A^2)' in line:
+                efg_start = nr + 4
+            if 'Electric field gradients after diagonalization (V/A^2)' in line:
+                efg_end = nr - 3
+                efg_diag_start = nr + 5
+            if 'Eigenvectors' in line:
+                efg_diag_end = nr - 3
+                efg_eigenvectors_start = nr + 3
+            if 'NMR quadrupolar parameters' in line:
+                efg_eigenvectors_end = nr - 4
+                break
+
+        # Parse raw EFG if section is found
+        if efg_start is not None and efg_end is not None:
+            efg_raw = []
+            for line in outcar[efg_start:efg_end]:
+                values = line.strip().split()
+                if len(values) >= 7:  # ion + 6 components
+                    efg_components = [float(val) for val in values[1:7]]
+                    efg_raw.append(efg_components)
+            self._data['electric_field_gradients']['raw'] = np.array(efg_raw)
+
+        # Parse diagonalized EFG if section is found
+        if efg_diag_start is not None and efg_diag_end is not None:
+            efg_diag = []
+            for line in outcar[efg_diag_start:efg_diag_end]:
+                values = line.strip().split()
+                if len(values) >= 5:  # ion + 3 diagonal + eta
+                    diagonal_values = [float(val) for val in values[1:4]]
+                    eta = float(values[4])
+                    efg_diag.append(diagonal_values + [eta])
+            self._data['electric_field_gradients']['diagonalized'] = np.array(efg_diag)
+
+        # Parse eigenvectors if section is found
+        if efg_eigenvectors_start is not None and efg_eigenvectors_end is not None:
+            efg_eigenvectors = []
+            eigenvectors_block = []
+
+            for line in outcar[efg_eigenvectors_start:efg_eigenvectors_end]:
+                if 'ion' in line:
+                    # Save previous ion's data if exists
+                    if eigenvectors_block:
+                        efg_eigenvectors.append(eigenvectors_block)
+                    eigenvectors_block = []
+                elif line.strip():
+                    # Parse eigenvector components
+                    values = line.strip().split()
+                    if len(values) >= 4:  # label + 3 components
+                        eigenvectors_block.append([float(val) for val in values[1:4]])
+
+            # Add final ion's data
+            if eigenvectors_block:
+                efg_eigenvectors.append(eigenvectors_block)
+
+            self._data['electric_field_gradients']['eigenvectors'] = [np.array(ev) for ev in efg_eigenvectors]
 
     def get_symmetry(self):
         """
@@ -367,6 +445,38 @@ class Outcar(BaseParser):
 
         status = self._data['run_status']
         return status
+
+    def get_electric_field_gradients(self):
+        """
+        Return the electric field gradients.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        efg : dict
+            A dictionary containing the electric field gradients with keys:
+            - 'raw': numpy array with shape (n_ions, 6), each row containing
+              [V_xx, V_yy, V_zz, V_xy, V_xz, V_yz] for each ion.
+              Returns None if the raw EFG section is not present in OUTCAR.
+            - 'diagonalized': numpy array with shape (n_ions, 4), each row containing
+              [V_xx, V_yy, V_zz, eta] for each ion, where eta is the asymmetry parameter.
+              Returns None if the diagonalized EFG section is not present in OUTCAR.
+            - 'eigenvectors': List of numpy arrays, each with shape (3, 3) for the
+              eigenvector matrices of each ion. Returns None if the eigenvectors section is not present in OUTCAR.
+
+        Notes
+        -----
+        This function parses the electric field gradient (EFG) sections that appear
+        in OUTCAR when LEFG = .TRUE. is set in the INCAR file. The EFG is a
+        measure of the electric field gradient at nuclear sites and is important
+        for NMR and Mössbauer spectroscopy calculations.
+
+        """
+        efg = self._data['electric_field_gradients']
+        return efg
 
     @staticmethod
     def _parse_timings_memory(timing_lines):

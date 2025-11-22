@@ -308,3 +308,71 @@ def test_crashed_outcar(outcar_parser):
     outcarfile = os.path.join(testdir, 'OUTCAR.crashed')
     with pytest.raises(SystemExit):
         _ = Outcar(file_path=outcarfile)
+
+
+@pytest.mark.parametrize('outcar_parser', ['OUTCAR'], indirect=['outcar_parser'])
+def test_outcar_electric_field_gradients(outcar_parser):
+    """Test electric field gradients parsing functionality."""
+
+    efg = outcar_parser.get_electric_field_gradients()
+
+    # Test that all sections are present
+    assert efg is not None
+    assert 'raw' in efg
+    assert 'diagonalized' in efg
+    assert 'eigenvectors' in efg
+
+    # Test raw EFG data
+    assert efg['raw'] is not None
+    assert len(efg['raw']) == 72  # 72 ions in test data
+
+    # Test first ion raw EFG data
+    first_ion_raw = efg['raw'][0]
+    np.testing.assert_allclose(first_ion_raw, [-1.466, 6.100, -4.634, 10.111, 37.427, 26.214])
+
+    # Test last ion raw EFG data
+    last_ion_raw = efg['raw'][-1]
+    np.testing.assert_allclose(last_ion_raw, [114.133, -62.808, -51.325, 272.361, -64.959, 98.166])
+
+    # Test diagonalized EFG data
+    assert efg['diagonalized'] is not None
+    assert len(efg['diagonalized']) == 72  # 72 ions in test data
+
+    # Test first ion diagonalized EFG data
+    first_ion_diag = efg['diagonalized'][0]
+    np.testing.assert_allclose(first_ion_diag, [-43.918, -5.863, 49.780, 0.764])  # V_xx, V_yy, V_zz, eta
+
+    # Test last ion diagonalized EFG data
+    last_ion_diag = efg['diagonalized'][-1]
+    np.testing.assert_allclose(last_ion_diag, [312.111, 1.360, -313.471, 0.991])  # V_xx, V_yy, V_zz, eta
+
+    # Test eigenvectors data
+    assert efg['eigenvectors'] is not None
+    assert len(efg['eigenvectors']) == 72  # 72 ions in test data
+    # Test first ion eigenvectors
+    first_ion_eigenvectors = efg['eigenvectors'][0]
+    assert first_ion_eigenvectors.shape[0] == 3  # 3 rows (xx, yy, zz)
+    assert first_ion_eigenvectors.shape[1] == 3  # 3 columns (x, y, z components)
+
+    # Test specific eigenvector values for first ion
+    expected_eigenvectors_1 = np.array(
+        [
+            [-0.599, -0.274, 0.753],  # xx row
+            [0.564, -0.812, 0.153],  # yy row
+            [0.569, 0.516, 0.640],  # zz row
+        ]
+    )
+    np.testing.assert_allclose(first_ion_eigenvectors, expected_eigenvectors_1, rtol=1e-3)
+
+
+@pytest.mark.parametrize('outcar_parser_file_objects', ['OUTCAR'], indirect=['outcar_parser_file_objects'])
+def test_outcar_electric_field_gradients_file_objects(outcar_parser_file_objects):
+    """Test electric field gradients parsing using file objects."""
+
+    efg = outcar_parser_file_objects.get_electric_field_gradients()
+
+    # Test that parsing works the same with file objects
+    assert efg is not None
+    assert efg['raw'] is not None
+    assert len(efg['raw']) == 72
+    np.testing.assert_allclose(efg['raw'][0], [-1.466, 6.100, -4.634, 10.111, 37.427, 26.214])
